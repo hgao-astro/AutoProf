@@ -1708,17 +1708,21 @@ def GetOptions(c):
     return newoptions
 
 
-def fluxdens_to_fluxsum(R, I, axisratio):
+def fluxdens_to_fluxsum(R, I, axisratio, central_intensity=None):
     """
     Integrate a flux density profile
 
     R: semi-major axis length (arcsec)
     I: flux density (flux/arcsec^2)
     axisratio: b/a profile
+    central_intensity: optional intensity at R=0; interpolate intensity linearly
+      to the first radius, otherwise hold the first intensity inward.
     """
 
     S = np.zeros(len(R))
     S[0] = I[0] * np.pi * axisratio[0] * (R[0] ** 2)
+    if central_intensity is not None:
+        S[0] = np.pi * axisratio[0] * R[0] ** 2 * (central_intensity + 2 * I[0]) / 3
     for i in range(1, len(R)):
         S[i] = (
             trapezoid(2 * np.pi * I[: i + 1] * R[: i + 1] * axisratio[: i + 1], R[: i + 1]) + S[0]
@@ -1727,7 +1731,8 @@ def fluxdens_to_fluxsum(R, I, axisratio):
 
 
 def fluxdens_to_fluxsum_errorprop(
-    R, I, IE, axisratio, axisratioE=None, N=100, symmetric_error=True
+    R, I, IE, axisratio, axisratioE=None, N=100, symmetric_error=True,
+    central_intensity=None, central_intensity_error=0.0,
 ):
     """
     Integrate a flux density profile
@@ -1737,14 +1742,21 @@ def fluxdens_to_fluxsum_errorprop(
     axisratio: b/a profile
     """
     # Create container for the monte-carlo iterations
-    sum_results = np.zeros((N, len(R))) - 99.999
-    I_CHOOSE = np.logical_and(np.isfinite(I), I > 0)
-    if np.sum(I_CHOOSE) < 5:
-        return (None, None) if symmetric_error else (None, None, None)
-    sum_results[0][I_CHOOSE] = fluxdens_to_fluxsum(R[I_CHOOSE], I[I_CHOOSE], axisratio[I_CHOOSE])
+    sum_results = np.full((N, len(R)), np.nan)
+    # Missing rows stay NaN; later finite rows bridge the gap, including signed flux.
+    I_CHOOSE = np.isfinite(I)
+    if not np.any(I_CHOOSE):
+        empty = np.full(len(R), np.nan)
+        return (empty, empty.copy()) if symmetric_error else (empty, empty.copy(), empty.copy())
+    use_center = central_intensity is not None and np.isfinite(central_intensity)
+    central_intensity = central_intensity if use_center else None
+    sum_results[0][I_CHOOSE] = fluxdens_to_fluxsum(
+        R[I_CHOOSE], I[I_CHOOSE], axisratio[I_CHOOSE], central_intensity
+    )
     for i in range(1, N):
         # Randomly sampled SB profile
         tempI = np.random.normal(loc=I, scale=np.abs(IE))
+        temp_center = np.random.normal(central_intensity, abs(central_intensity_error)) if use_center else None
         # Hold geometry fixed unless axis-ratio errors are explicitly requested.
         tempq = axisratio if axisratioE is None else np.clip(
             np.random.normal(loc=axisratio, scale=np.abs(axisratioE)),
@@ -1753,7 +1765,7 @@ def fluxdens_to_fluxsum_errorprop(
         )
         # Compute COG with sampled data
         sum_results[i][I_CHOOSE] = fluxdens_to_fluxsum(
-            R[I_CHOOSE], tempI[I_CHOOSE], tempq[I_CHOOSE]
+            R[I_CHOOSE], tempI[I_CHOOSE], tempq[I_CHOOSE], central_intensity=temp_center
         )
 
     # Condense monte-carlo evaluations into profile and uncertainty envelope
@@ -1789,7 +1801,7 @@ def Fmode_Areas(R, parameters):
     return np.array(A)
 
 
-def Fmode_fluxdens_to_fluxsum(R, I, parameters, A=None):
+def Fmode_fluxdens_to_fluxsum(R, I, parameters, A=None, central_intensity=None):
     """
     Integrate a flux density profile, with isophotes including Fourier perturbations.
 
@@ -1821,6 +1833,7 @@ def Fmode_fluxdens_to_fluxsum(R, I, parameters, A=None):
             R,
             I,
             1.0 - np.array(list(parameters[p]["ellip"] for p in range(len(parameters)))),
+            central_intensity=central_intensity,
         )
 
     S = np.zeros(len(R))
@@ -1829,13 +1842,18 @@ def Fmode_fluxdens_to_fluxsum(R, I, parameters, A=None):
     # update the Area calculation to be scaled by the ellipticity
     Aq = A * np.array(list((1 - parameters[i]["ellip"]) for i in range(len(R))))
     S[0] = I[0] * Aq[0]
+    if central_intensity is not None:
+        S[0] = Aq[0] * (central_intensity + 2 * I[0]) / 3
     Adiff = np.array([Aq[0]] + list(Aq[1:] - Aq[:-1]))
     for i in range(1, len(R)):
         S[i] = trapezoid(I[: i + 1] * Adiff[: i + 1], R[: i + 1]) + S[0]
     return S
 
 
-def Fmode_fluxdens_to_fluxsum_errorprop(R, I, IE, parameters, N=100, symmetric_error=True):
+def Fmode_fluxdens_to_fluxsum_errorprop(
+    R, I, IE, parameters, N=100, symmetric_error=True,
+    central_intensity=None, central_intensity_error=0.0,
+):
     """
     Integrate a flux density profile, with isophotes including Fourier perturbations.
     Propagate intensity errors only, holding all geometry fixed.
@@ -1872,24 +1890,30 @@ def Fmode_fluxdens_to_fluxsum_errorprop(R, I, IE, parameters, N=100, symmetric_e
             1.0 - np.array(list(parameters[p]["ellip"] for p in range(len(parameters)))),
             N=N,
             symmetric_error=symmetric_error,
+            central_intensity=central_intensity,
+            central_intensity_error=central_intensity_error,
         )
 
     # Create container for the monte-carlo iterations
-    sum_results = np.zeros((N, len(R))) - 99.999
-    I_CHOOSE = np.logical_and(np.isfinite(I), I > 0)
-    if np.sum(I_CHOOSE) < 5:
-        return (None, None) if symmetric_error else (None, None, None)
+    sum_results = np.full((N, len(R)), np.nan)
+    I_CHOOSE = np.isfinite(I)
+    if not np.any(I_CHOOSE):
+        empty = np.full(len(R), np.nan)
+        return (empty, empty.copy()) if symmetric_error else (empty, empty.copy(), empty.copy())
+    use_center = central_intensity is not None and np.isfinite(central_intensity)
+    central_intensity = central_intensity if use_center else None
     cut_parameters = list(compress(parameters, I_CHOOSE))
     A = Fmode_Areas(R[I_CHOOSE], cut_parameters)
     sum_results[0][I_CHOOSE] = Fmode_fluxdens_to_fluxsum(
-        R[I_CHOOSE], I[I_CHOOSE], cut_parameters, A
+        R[I_CHOOSE], I[I_CHOOSE], cut_parameters, A, central_intensity=central_intensity
     )
     for i in range(1, N):
         # Randomly sampled SB profile
         tempI = np.random.normal(loc=I, scale=np.abs(IE))
+        temp_center = np.random.normal(central_intensity, abs(central_intensity_error)) if use_center else None
         # Compute COG with sampled data
         sum_results[i][I_CHOOSE] = Fmode_fluxdens_to_fluxsum(
-            R[I_CHOOSE], tempI[I_CHOOSE], cut_parameters, A
+            R[I_CHOOSE], tempI[I_CHOOSE], cut_parameters, A, central_intensity=temp_center
         )
 
     # Condense monte-carlo evaluations into profile and uncertainty envelope

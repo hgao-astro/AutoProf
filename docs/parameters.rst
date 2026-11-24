@@ -178,6 +178,12 @@ units, or "intensity" for linear units.
 Native free and forced extraction integrate the light profile to obtain
 ``totflux`` or ``totmag``. Their errors propagate intensity errors only,
 holding geometry fixed and neglecting correlations between radii.
+Finite intensities, including zero and negative values, enter the integral.
+Missing rows report NaN; subsequent finite rows bridge the gap by trapezoidal
+integration. Gap-interpolation errors are not included. A valid central
+measurement sets a linear intensity profile inside the first retained radius;
+otherwise the first retained intensity is held inward. Nonpositive cumulative
+flux has no magnitude.
 ``Nsamples`` counts retained samples; ``rejected_samples`` counts masked, invalid
 and clipped samples. Line counts refer to sampled positions; band counts to pixels.
 

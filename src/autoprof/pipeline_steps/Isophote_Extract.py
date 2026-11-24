@@ -19,7 +19,6 @@ from ..autoprofutils.SharedFunctions import (
     _logq_to_ellip,
     _ellipse_shape,
     _resolve_ellip_max,
-    SBprof_to_COG_errorprop,
     _iso_extract,
     _iso_between,
     _isophote_band_limits,
@@ -240,9 +239,9 @@ def _extract_isophote_line_samples(
     )
 
 
-def _central_profile_row(dat, results, options):
+def _central_profile_row(dat, results, options, measurement=None):
     """Format the shared central measurement as a profile-table row."""
-    flux, error, valid = _central_intensity(
+    flux, error, valid = measurement if measurement is not None else _central_intensity(
         dat, results["center"], results, options, with_error=True
     )
 
@@ -266,7 +265,7 @@ def _central_profile_row(dat, results, options):
             if flux > 0 else 99.999,
             SB_e=2.5 * error / (flux * np.log(10))
             if flux > 0 and np.isfinite(error) else 99.999,
-            totmag=99.999, totmag_e=99.999,
+            totmag=np.nan, totmag_e=np.nan,
         )
     return row
 
@@ -275,7 +274,7 @@ def _Generate_Profile(
     IMG, results, R, parameters, options, forced_sampling_methods=None, include_center=False
 ):
 
-    # R=0 is a point measurement, never an input to band widths or geometry integration.
+    # R=0 has no ellipse; handle its intensity separately from band widths and geometry.
     R = np.asarray(R)
     positive = R > 0
     if np.any(R == 0):
@@ -506,32 +505,32 @@ def _Generate_Profile(
         elif medfluxes[i] > 0:
             sbE[i] = 2.5 * scatfluxes[i] / (medfluxes[i] * np.log(10))
 
-    # Compute Curve of Growth from SB profile
-    if fluxunits == "intensity":
-        cog, cogE = Fmode_fluxdens_to_fluxsum_errorprop(
-            R[:end_prof] * options["ap_pixscale"],
-            np.array(sb),
-            np.array(sbE),
-            parameters[:end_prof],
-            N=100,
-            symmetric_error=True,
+    # Integrate in flux units even for magnitude output, retaining signed measurements.
+    pixarea = options["ap_pixscale"] ** 2
+    central_measurement = (
+        _central_intensity(dat, results["center"], results, options, with_error=True)
+        if include_center else None
+    )
+    central_flux, central_error = None, 0.0
+    if central_measurement is not None and central_measurement[2]:
+        central_flux, central_error = np.asarray(central_measurement[:2]) / pixarea
+    intensity = np.asarray(medfluxes[:end_prof]) / pixarea
+    intensity_error = np.divide(
+        np.asarray(scatfluxes[:end_prof]), np.sqrt(retained_samples[:end_prof]) * pixarea,
+        out=np.full(end_prof, np.nan), where=np.asarray(retained_samples[:end_prof]) > 0,
+    )
+    cog, cogE = Fmode_fluxdens_to_fluxsum_errorprop(
+        R[:end_prof] * options["ap_pixscale"], intensity, intensity_error,
+        parameters[:end_prof], N=100, symmetric_error=True,
+        central_intensity=central_flux, central_intensity_error=central_error,
+    )
+    if fluxunits != "intensity":
+        positive_cog = np.isfinite(cog) & (cog > 0)
+        mags, mag_errors = np.full(end_prof, np.nan), np.full(end_prof, np.nan)
+        mags[positive_cog], mag_errors[positive_cog] = flux_to_mag(
+            cog[positive_cog], zeropoint, cogE[positive_cog]
         )
-
-        if cog is None:
-            cog = np.full(end_prof, np.nan)
-            cogE = np.full(end_prof, np.nan)
-    else:
-        cog, cogE = SBprof_to_COG_errorprop(
-            R[:end_prof] * options["ap_pixscale"],
-            np.array(sb),
-            np.array(sbE),
-            parameters[:end_prof],
-            N=100,
-            symmetric_error=True,
-        )
-        if cog is None:
-            cog = np.full(end_prof, np.nan)
-            cogE = np.full(end_prof, np.nan)
+        cog, cogE = mags, mag_errors
 
     # For each radius evaluation, write the profile parameters
     if fluxunits == "intensity":
@@ -595,9 +594,9 @@ def _Generate_Profile(
     if fluxunits == "intensity":
         cog = np.asarray(cog)
         cogE = np.asarray(cogE)
-        invalid_cog = np.logical_or(np.logical_not(np.isfinite(cog)), cog < 0)
-        cog[invalid_cog] = -99.999
-        cogE[np.logical_or(invalid_cog, np.logical_not(np.isfinite(cogE)))] = -99.999
+        invalid_cog = np.logical_not(np.isfinite(cog))
+        cog[invalid_cog] = np.nan
+        cogE[np.logical_or(invalid_cog, np.logical_not(np.isfinite(cogE)))] = np.nan
     else:
         sb = np.asarray(sb)
         sbE = np.asarray(sbE)
@@ -606,9 +605,9 @@ def _Generate_Profile(
         invalid_sb = np.logical_not(np.isfinite(sb))
         sb[invalid_sb] = 99.999
         sbE[np.logical_or(invalid_sb, np.logical_not(np.isfinite(sbE)))] = 99.999
-        invalid_cog = np.logical_or(np.logical_not(np.isfinite(cog)), cog > 99)
-        cog[invalid_cog] = 99.999
-        cogE[np.logical_or(invalid_cog, np.logical_not(np.isfinite(cogE)))] = 99.999
+        invalid_cog = np.logical_not(np.isfinite(cog))
+        cog[invalid_cog] = np.nan
+        cogE[np.logical_or(invalid_cog, np.logical_not(np.isfinite(cogE)))] = np.nan
 
     SBprof_data = dict((h, None) for h in params)
     SBprof_data["R"] = list(R[:end_prof] * options["ap_pixscale"])
@@ -659,7 +658,7 @@ def _Generate_Profile(
 
     plot_parameters = parameters[:end_prof]
     if include_center:
-        central = _central_profile_row(dat, results, options)
+        central = _central_profile_row(dat, results, options, measurement=central_measurement)
         for column in params:
             SBprof_data[column].insert(0, central.get(column, np.nan))
         plot_parameters = [{"ellip": np.nan, "pa": np.nan, "m": None}] + plot_parameters
