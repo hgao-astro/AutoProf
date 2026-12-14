@@ -636,6 +636,22 @@ listed FFT coefficients. Must be a tuple, not a list.
 Ordinary bilinear ellipse fits with mode 2 use the direct harmonic Q2 objective;
 other modes retain the FFT objective.
 
+ap_isofit_minR (float, default None)
+----------------------------------------------------------------------
+
+**Referencing Methods**
+
+- :func:`~autoprof.pipeline_steps.Isophote_Fit.Isophote_Fit_FFT_Robust`
+- :func:`~autoprof.pipeline_steps.Isophote_Fit.Isophote_Fit_FFT_mean`
+- :func:`~autoprof.pipeline_steps.Isophote_Fit.Isophote_Fit_FixedPhase`
+
+**Description**
+
+Minimum fitted semimajor axis in pixels; must be finite and positive.
+None uses ``max(3, 1.5 * PSF FWHM)`` with FWHM in pixels. Independent of
+initialization and extraction limits; inner flux extraction holds the
+innermost fitted geometry. Sampling-quality checks still apply.
+
 ap_isofit_maxR (float, default None)
 ----------------------------------------------------------------------
 

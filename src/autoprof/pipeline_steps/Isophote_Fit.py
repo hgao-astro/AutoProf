@@ -306,12 +306,19 @@ def _determine_sample_radii(
     interp_method="bilinear",
     rad_interp=None,
 ):
-    """Select radii by brightness, or by an explicit maximum semimajor axis."""
+    """Select radii between the inner limit and a brightness or radius limit."""
+    min_radius = options.get("ap_isofit_minR")
+    if min_radius is not None:
+        startR = float(min_radius)
+        if not np.isfinite(startR) or startR <= 0:
+            raise ValueError("ap_isofit_minR must be finite and positive, or None.")
     max_radius = options.get("ap_isofit_maxR")
     if max_radius is not None:
         max_radius = float(max_radius)
         if not np.isfinite(max_radius) or max_radius <= 0:
             raise ValueError("ap_isofit_maxR must be finite and positive, or None.")
+        if max_radius < startR:
+            raise ValueError("ap_isofit_maxR must not be smaller than the minimum fitting radius.")
     ellip_max = _resolve_ellip_max(options)
     shrink = 0
     while shrink < 5:
@@ -452,6 +459,10 @@ def Isophote_Fit_FixedPhase(IMG, results, options):
       background noise level. Default is 1, smaller values will end
       fitting further out in the galaxy image.
 
+    ap_isofit_minR : float, default None
+      Minimum fitted semimajor axis in pixels. None uses
+      max(3 pixels, 1.5 * PSF FWHM). Independent of extraction limits.
+
     ap_isofit_maxR : float, default None
       Maximum fitted semimajor axis in pixels. Overrides ap_fit_limit;
       use grid radii at or below this value, subject to image bounds.
@@ -520,7 +531,7 @@ def Isophote_Fit_FixedPhase(IMG, results, options):
         options,
         scale,
         mask,
-        max(1.0, results["psf fwhm"] / 2),
+        max(3.0, 1.5 * results["psf fwhm"]),
         1,
         np.median,
         interp_method=interp_method,
@@ -1123,6 +1134,10 @@ def Isophote_Fit_FFT_Robust(IMG, results, options):
       background noise level. Default is 1, smaller values will end
       fitting further out in the galaxy image.
 
+    ap_isofit_minR : float, default None
+      Minimum fitted semimajor axis in pixels. None uses
+      max(3 pixels, 1.5 * PSF FWHM). Independent of extraction limits.
+
     ap_isofit_maxR : float, default None
       Maximum fitted semimajor axis in pixels. Overrides ap_fit_limit;
       use grid radii at or below this value, subject to image bounds.
@@ -1271,7 +1286,7 @@ def Isophote_Fit_FFT_Robust(IMG, results, options):
         options,
         scale,
         mask,
-        max(1.0, results["psf fwhm"] / 2),
+        max(3.0, 1.5 * results["psf fwhm"]),
         1,
         np.median,
         interp_method=interp_method,
@@ -1833,6 +1848,10 @@ def Isophote_Fit_FFT_mean(IMG, results, options):
       background noise level. Default is 1, smaller values will end
       fitting further out in the galaxy image.
 
+    ap_isofit_minR : float, default None
+      Minimum fitted semimajor axis in pixels. None uses
+      max(3 pixels, 1.5 * PSF FWHM). Independent of extraction limits.
+
     ap_isofit_maxR : float, default None
       Maximum fitted semimajor axis in pixels. Overrides ap_fit_limit;
       use grid radii at or below this value, subject to image bounds.
@@ -1905,7 +1924,7 @@ def Isophote_Fit_FFT_mean(IMG, results, options):
         options,
         scale,
         mask,
-        3 * results["psf fwhm"] / 2,
+        max(3.0, 1.5 * results["psf fwhm"]),
         1,
         np.mean,
         interp_method=interp_method,
